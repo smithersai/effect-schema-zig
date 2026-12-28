@@ -1,0 +1,136 @@
+{
+  "string": "string",
+  "number": "number",
+  "boolean": "boolean",
+  "null": "null",
+  "unknown": "unknown",
+  "textLiteral": { "literal": "é" },
+  "falseLiteral": { "literal": false },
+  "zeroLiteral": { "literal": 0 },
+  "decimalLiteral": { "literal": -1.25 },
+  "nullLiteral": { "literal": null },
+  "states": { "literals": ["", "ready", "READY", "🚪"] },
+  "nullableNumber": { "nullable": "number" },
+  "optionalOnly": { "struct": [
+    { "key": "code", "optional": true, "schema": "string" },
+    { "key": "details", "optional": true, "schema": { "nullable": { "struct": [
+      { "key": "ok", "schema": "boolean" }
+    ] } } }
+  ] },
+  "envelope": { "struct": [
+    { "key": "body", "schema": "unknown" },
+    { "key": "extra", "optional": true, "schema": "unknown" },
+    { "key": "kind", "schema": { "literal": "event" } }
+  ] },
+  "counts": { "record": "number" },
+  "nested": { "record": { "array": { "nullable": { "struct": [
+    { "key": "label", "schema": "string" },
+    { "key": "ok", "schema": { "literal": true } },
+    { "key": "tags", "optional": true, "schema": { "record": "string" } }
+  ] } } } },
+  "optionalTagged": { "struct": [
+    { "key": "inner", "optional": true, "schema": { "struct": [
+      { "key": "label", "schema": "string" },
+      { "key": "ok", "schema": { "literal": true } },
+      { "key": "state", "schema": { "literal": "ready" } }
+    ] } }
+  ] },
+  "keyTagged": { "struct": [
+    { "key": "inner", "optionalKey": true, "schema": { "struct": [
+      { "key": "label", "schema": "string" },
+      { "key": "ok", "schema": { "literal": true } },
+      { "key": "state", "schema": { "literal": "ready" } }
+    ] } }
+  ] },
+  "numericTagged": { "nullable": { "struct": [
+    { "key": "kind", "schema": { "literal": 1.25 } },
+    { "key": "note", "schema": { "literal": null } },
+    { "key": "value", "schema": "boolean" }
+  ] } },
+  "matrix": { "array": { "array": { "nullable": "boolean" } } },
+  "oddKeys": { "struct": [
+    { "key": "0", "schema": "number" },
+    { "key": "10", "schema": "string" },
+    { "key": "", "schema": "boolean" },
+    { "key": "a/b~c.d", "schema": "number" },
+    { "key": "ναί\u0000🚪", "schema": "null" }
+  ] },
+  "StoredRow": { "struct": [
+    { "key": "digest", "schema": "string" },
+    { "key": "specifiers", "schema": { "array": { "struct": [
+      { "key": "specifier", "schema": "string" },
+      { "key": "dynamic", "schema": "boolean" },
+      { "key": "mode", "optional": true, "schema": { "literals": [
+        "require", "reference", "import-type", "augmentation", "triple-slash-path",
+        "triple-slash-types", "triple-slash-lib", "glob", "resolve"
+      ] } },
+      { "key": "resolutionMode", "optional": true, "schema": { "literals": ["import", "require"] } },
+      { "key": "globPatterns", "optional": true, "schema": { "array": "string" } }
+    ] } } }
+  ] },
+  "RunList": { "struct": [
+    { "key": "runs", "schema": { "array": { "struct": [
+      { "key": "runId", "schema": "string" },
+      { "key": "flowName", "schema": "string" },
+      { "key": "status", "schema": { "literals": [
+        "pending", "running", "suspended", "completed", "failed", "cancelled"
+      ] } },
+      { "key": "createdAtMs", "schema": "number" },
+      { "key": "startedAtMs", "schema": { "nullable": "number" } },
+      { "key": "finishedAtMs", "schema": { "nullable": "number" } },
+      { "key": "parentRunId", "schema": { "nullable": "string" } },
+      { "key": "cancelRequestedAtMs", "schema": { "nullable": "number" } },
+      { "key": "waiting", "schema": { "nullable": { "struct": [
+        { "key": "kind", "schema": { "literals": ["timer", "signal", "approval", "quota", "human", "other"] } },
+        { "key": "reason", "schema": "string" },
+        { "key": "wakeAtMs", "schema": { "nullable": "number" } }
+      ] } } },
+      { "key": "lastSeq", "schema": "number" },
+      { "key": "origin", "schema": { "nullable": { "struct": [
+        { "key": "door", "schema": "string" },
+        { "key": "actor", "schema": "string" }
+      ] } } }
+    ] } } },
+    { "key": "cursor", "schema": { "nullable": "string" } }
+  ] },
+  "Step": { "struct": [
+    { "key": "nodeId", "schema": "string" },
+    { "key": "action", "schema": { "nullable": "string" } },
+    { "key": "kind", "schema": "string" },
+    { "key": "status", "schema": { "literals": ["running", "completed", "failed", "waiting", "skipped"] } },
+    { "key": "scheduledAtMs", "schema": "number" },
+    { "key": "settledAtMs", "schema": { "nullable": "number" } },
+    { "key": "seq", "schema": "number" },
+    { "key": "output", "schema": { "nullable": { "struct": [
+      { "key": "text", "schema": "string" },
+      { "key": "bytes", "schema": "number" },
+      { "key": "clipped", "schema": "boolean" }
+    ] } } },
+    { "key": "attempts", "schema": { "array": { "struct": [
+      { "key": "attempt", "schema": "number" },
+      { "key": "state", "schema": "string" },
+      { "key": "startedAtMs", "schema": "number" },
+      { "key": "finishedAtMs", "schema": { "nullable": "number" } },
+      { "key": "outcome", "schema": { "nullable": { "struct": [
+        { "key": "text", "schema": "string" },
+        { "key": "bytes", "schema": "number" },
+        { "key": "clipped", "schema": "boolean" }
+      ] } } },
+      { "key": "error", "schema": { "nullable": "string" } }
+    ] } } }
+  ] },
+  "NodeScheduled": { "struct": [
+    { "key": "nodeId", "schema": "string" },
+    { "key": "kind", "schema": "string" }
+  ] },
+  "NodeSettled": { "struct": [
+    { "key": "nodeId", "schema": "string" },
+    { "key": "outcome", "schema": "string" },
+    { "key": "stepKeyDigests", "optional": true, "schema": { "array": "string" } },
+    { "key": "childExecutionId", "optional": true, "schema": "string" }
+  ] },
+  "AttemptRecord": { "struct": [
+    { "key": "stepKeyDigest", "schema": "string" },
+    { "key": "attempt", "schema": "number" }
+  ] }
+}

@@ -1,0 +1,221 @@
+const std = @import("std");
+const s = @import("root.zig");
+const t = std.testing;
+const a = t.allocator;
+const row: s.Schema = .{ .structure = &.{
+    .{ .key = "name", .schema = &.string },
+    .{ .key = "state", .schema = &.{ .literals = &.{ "open", "done" } } },
+    .{ .key = "score", .schema = &.{ .nullable = &.number }, .presence = .optional },
+} };
+const rows: s.Schema = .{ .array = &row };
+
+fn success(schema: *const s.Schema, input: []const u8, expected: []const u8) !void {
+    var decoder = try s.Decoder.init(a, schema);
+    defer decoder.deinit();
+    var result = try decoder.decodeJson(a, input, .{});
+    defer result.deinit();
+    const bytes = try std.json.Stringify.valueAlloc(a, result.outcome.success, .{});
+    defer a.free(bytes);
+    try t.expectEqualStrings(expected, bytes);
+}
+
+test "a struct strips extra fields and emits declared order" {
+    try success(&row,
+        \\{"state":"done","other":"skip","name":"é"}
+    ,
+        \\{"name":"é","state":"done"}
+    );
+}
+
+test "null, omission and a present zero produce distinct results" {
+    const source =
+        \\[{"name":"a","state":"open","score":null},{"name":"b","state":"done"},{"name":"c","state":"open","score":0}]
+    ;
+    try success(&rows, source, source);
+}
+
+test "a failed nested selection owns its complete first path" {
+    var result = blk: {
+        var decoder = try s.Decoder.init(a, &.{ .record = &rows });
+        defer decoder.deinit();
+        break :blk try decoder.decodeJson(a,
+            \\{"runs":[{"name":"ok","state":"done"},{"name":"x","state":"oops","score":false}]}
+        , .{});
+    };
+    defer result.deinit();
+    try t.expectEqualDeep(@as([]const s.Segment, &.{ .{ .key = "runs" }, .{ .index = 1 }, .{ .key = "state" } }), result.outcome.failure);
+}
+
+test "record keys follow JavaScript index order" {
+    var decoder = try s.Decoder.init(a, &.{ .record = &.boolean });
+    defer decoder.deinit();
+    var result = try decoder.decodeJson(a,
+        \\{"01":null,"10":null,"2":7}
+    , .{});
+    defer result.deinit();
+    try t.expectEqualStrings("2", result.outcome.failure[0].key);
+}
+
+test "required unknown needs a key even though null is valid" {
+    const spec: s.Schema = .{ .structure = &.{.{ .key = "data", .schema = &.unknown }} };
+    try success(&spec, "{\"data\":null}", "{\"data\":null}");
+    var decoder = try s.Decoder.init(a, &spec);
+    defer decoder.deinit();
+    var result = try decoder.decodeJson(a, "{}", .{});
+    defer result.deinit();
+    try t.expectEqualStrings("data", result.outcome.failure[0].key);
+}
+
+test "compiled field names and string literals do not borrow the declaration" {
+    var key = "k".*;
+    var text = "v".*;
+    var decoder = try s.Decoder.init(a, &.{ .structure = &.{.{
+        .key = &key,
+        .schema = &.{ .literal = .{ .string = &text } },
+    }} });
+    defer decoder.deinit();
+    key[0] = 'x';
+    text[0] = 'y';
+    var input = "{\"k\":\"v\"}".*;
+    var result = try decoder.decodeJson(a, &input, .{});
+    defer result.deinit();
+    @memset(&input, 0);
+    try t.expectEqualStrings("v", result.outcome.success.object.get("k").?.string);
+}
+
+test "literal equality respects the JSON tag" {
+    try success(&.{ .literal = .{ .number = -1.25 } }, "-1.25", "-1.25");
+    try success(&.{ .literal = .{ .boolean = false } }, "false", "false");
+    try success(&.{ .literal = .nil }, "null", "null");
+    try success(&.nil, "null", "null");
+    var decoder = try s.Decoder.init(a, &.{ .literal = .{ .number = 0 } });
+    defer decoder.deinit();
+    var result = try decoder.decodeJson(a, "false", .{});
+    defer result.deinit();
+    try t.expectEqual(0, result.outcome.failure.len);
+}
+
+test "invalid declarations fail before decoding" {
+    try t.expectError(error.EmptyStruct, s.Decoder.init(a, &.{ .structure = &.{} }));
+    try t.expectError(error.EmptyLiterals, s.Decoder.init(a, &.{ .literals = &.{} }));
+    try t.expectError(error.InvalidUtf8, s.Decoder.init(a, &.{ .literals = &.{"\xff"} }));
+    try t.expectError(error.InvalidNumber, s.Decoder.init(a, &.{ .literal = .{ .number = std.math.inf(f64) } }));
+    const field: s.Field = .{ .key = "name", .schema = &.string };
+    try t.expectError(error.DuplicateKey, s.Decoder.init(a, &.{ .structure = &.{ field, field } }));
+    var cycle: s.Schema = .unknown;
+    cycle = .{ .array = &cycle };
+    try t.expectError(error.SchemaLimit, s.Decoder.init(a, &cycle));
+}
+
+test "malformed documents and resource limits are distinct from rejected values" {
+    var decoder = try s.Decoder.init(a, &rows);
+    defer decoder.deinit();
+    try t.expectError(error.InvalidJson, decoder.decodeJson(a, "[", .{}));
+    try t.expectError(error.VisitLimit, decoder.decodeJson(a, "[{}]", .{ .max_visits = 1 }));
+    try t.expectError(error.DepthLimit, decoder.decodeJson(a, "[{}]", .{ .max_depth = 0 }));
+}
+
+test "effects read on each run and earlier outputs remain valid in their arena" {
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    var decoder = try s.Decoder.init(a, &.{ .array = &.number });
+    defer decoder.deinit();
+    var request: s.Request = .{ .decoder = &decoder, .arena = &arena, .source = "bad" };
+    const plan = request.decodeUnknownEffect();
+    request.source = "[42]";
+    const ok = plan.run();
+    request.source = "[0,null]";
+    const failed = plan.run();
+    request.source = "}";
+    try t.expectEqual(error.InvalidJson, plan.run().failure.decode);
+    try t.expectEqual(1, failed.failure.issue[0].index);
+    try t.expectEqual(42, ok.success.array.items[0].integer);
+}
+
+fn allocate(allocator: std.mem.Allocator) !void {
+    var decoder = try s.Decoder.init(allocator, &rows);
+    defer decoder.deinit();
+    for ([_][]const u8{ "[{}]", "[{\"name\":\"a\",\"state\":\"open\"}]" }) |input| {
+        var result = try decoder.decodeJson(allocator, input, .{});
+        defer result.deinit();
+    }
+}
+
+test "compilation, rejected values and successful values unwind allocation failures" {
+    try t.checkAllAllocationFailures(a, allocate, .{});
+}
+
+const tagged: s.Schema = .{ .structure = &.{
+    .{ .key = "label", .schema = &.string },
+    .{ .key = "ok", .schema = &.{ .literal = .{ .boolean = true } } },
+    .{ .key = "state", .schema = &.{ .literal = .{ .string = "ready" } } },
+} };
+
+fn issue(schema: *const s.Schema, input: []const u8, expected: []const s.Segment) !void {
+    var decoder = try s.Decoder.init(a, schema);
+    defer decoder.deinit();
+    var result = try decoder.decodeJson(a, input, .{});
+    defer result.deinit();
+    try t.expectEqualDeep(expected, result.outcome.failure);
+}
+
+test "a nullable struct needs one matching tag and no contradictory tags" {
+    const entries: s.Schema = .{ .record = &.{ .array = &.{ .nullable = &tagged } } };
+    const path = [_]s.Segment{ .{ .key = "a.b" }, .{ .index = 1 }, .{ .key = "label" } };
+    try issue(&entries,
+        \\{"a.b":[null,{"label":"x","ok":1}]}
+    , path[0..2]);
+    try issue(&entries,
+        \\{"a.b":[null,{"ok":true,"state":"wrong"}]}
+    , path[0..2]);
+    try issue(&entries,
+        \\{"a.b":[null,{}]}
+    , path[0..2]);
+    try issue(&entries,
+        \\{"a.b":[null,{"ok":false,"ok":true}]}
+    , &path);
+    try issue(&entries,
+        \\{"a.b":[null,{"state":"ready"}]}
+    , &path);
+}
+
+test "optionalKey skips the union selection performed by optional" {
+    const optional: s.Schema = .{ .structure = &.{.{ .key = "row", .schema = &tagged, .presence = .optional }} };
+    const key_only: s.Schema = .{ .structure = &.{.{ .key = "row", .schema = &tagged, .presence = .optional_key }} };
+    const input =
+        \\{"row":{"ok":false}}
+    ;
+    const path = [_]s.Segment{ .{ .key = "row" }, .{ .key = "label" } };
+    try issue(&optional, input, path[0..1]);
+    try issue(&key_only, input, &path);
+    try success(&optional, "{}", "{}");
+    try success(&key_only, "{}", "{}");
+}
+
+test "only required single literals select a candidate" {
+    const schema: s.Schema = .{ .nullable = &.{ .structure = &.{
+        .{ .key = "first", .schema = &.string },
+        .{ .key = "id", .schema = &.{ .literal = .{ .number = 2 } } },
+        .{ .key = "note", .schema = &.{ .literal = .nil } },
+        .{ .key = "extra", .schema = &.{ .literal = .nil }, .presence = .optional },
+    } } };
+    const first: []const s.Segment = &.{.{ .key = "first" }};
+    try issue(&schema, "{\"id\":2}", first);
+    try issue(&schema, "{\"id\":2.0,\"extra\":false}", first);
+    try issue(&schema, "{\"note\":null}", first);
+    try issue(&schema, "{\"id\":\"2\"}", &.{});
+    try issue(&schema, "{\"id\":2,\"note\":false}", &.{});
+    try issue(&schema, "{\"extra\":null}", &.{});
+}
+
+fn allocateTagged(allocator: std.mem.Allocator) !void {
+    var decoder = try s.Decoder.init(allocator, &.{ .nullable = &tagged });
+    defer decoder.deinit();
+    var result = try decoder.decodeJson(allocator, "{\"ok\":true}", .{});
+    defer result.deinit();
+    try t.expectEqualStrings("label", result.outcome.failure[0].key);
+}
+
+test "candidate selection releases scratch storage on allocation failure" {
+    try t.checkAllAllocationFailures(a, allocateTagged, .{});
+}

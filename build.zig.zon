@@ -1,0 +1,17 @@
+.{
+    .name = .effect_schema,
+    .version = "0.1.0",
+    .minimum_zig_version = "0.17.1",
+    .fingerprint = 0xc54d2eccd9357c02,
+    .dependencies = .{
+        .effect = .{
+            .url = "https://github.com/smithersai/effect-zig/archive/5bd2949e0fd5fbd48a9d589f2e44b629b6fbead4.tar.gz",
+            .hash = "effect-0.1.0-LB4iIYGDAABRLd1rqndVpK2L6XgihQuiT9oytuJ29JPO",
+        },
+        .zod = .{
+            .url = "https://github.com/smithersai/zod-zig/archive/d54e6ba8a2612833d83f7d95fbea883983019da3.tar.gz",
+            .hash = "zod-0.1.0-QjNjKUGBAAAqvryhX4a3QsxAA84oLWkIcVLDwxWJae-g",
+        },
+    },
+    .paths = .{ "build.zig", "build.zig.zon", "src", "examples", "README.md", "LICENSE" },
+}

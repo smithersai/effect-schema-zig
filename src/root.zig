@@ -21,11 +21,19 @@ pub const Field = struct {
     presence: enum { required, optional, optional_key } = .required,
 };
 
+const max_safe_int = 9_007_199_254_740_991;
+
 /// Fields must be in JavaScript enumeration order. Structs must have
 /// at least one declared field. Empty Struct has different semantics.
 pub const Schema = union(enum) {
     string,
+    non_empty_string,
+    /// Inclusive bounds in JavaScript UTF-16 code units.
+    string_length: struct { min: usize = 0, max: usize = std.math.maxInt(usize) },
     number,
+    /// Effect's Int accepts only JavaScript safe integers.
+    int,
+    bounded_int: struct { min: i64 = -max_safe_int, max: i64 = max_safe_int },
     boolean,
     nil,
     unknown,
@@ -44,6 +52,7 @@ pub const CompileError = error{
     DuplicateKey,
     InvalidUtf8,
     InvalidNumber,
+    InvalidBounds,
     SchemaLimit,
 };
 
@@ -214,7 +223,26 @@ const Compiler = struct {
         const node = try self.a.create(z.Schema);
         node.* = switch (schema.*) {
             .string => .{ .string = .{} },
+            .non_empty_string => .{ .string = .{ .min = 1 } },
+            .string_length => |bounds| blk: {
+                if (bounds.min > bounds.max) return error.InvalidBounds;
+                break :blk .{ .string = .{
+                    .min = bounds.min,
+                    .max = bounds.max,
+                    .string_unit = .utf16,
+                } };
+            },
             .number => .{ .number = .{} },
+            .int => .{ .number = .{ .integer = true } },
+            .bounded_int => |bounds| blk: {
+                if (bounds.min > bounds.max or bounds.min < -max_safe_int or bounds.max > max_safe_int)
+                    return error.InvalidBounds;
+                break :blk .{ .number = .{
+                    .integer = true,
+                    .min = @floatFromInt(bounds.min),
+                    .max = @floatFromInt(bounds.max),
+                } };
+            },
             .boolean => .boolean,
             .nil => .nil,
             .unknown => .unknown,

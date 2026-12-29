@@ -12,7 +12,14 @@ const schemas = JSON.parse(readFileSync(new URL('./schemas.json', import.meta.ur
 
 function compile(spec, optional) {
   if (typeof spec === 'string') {
-    const primitives = { string: S.String, number: S.Number, boolean: S.Boolean, null: S.Null, unknown: S.Unknown }
+    const primitives = {
+      string: S.String, number: S.Number, boolean: S.Boolean, null: S.Null, unknown: S.Unknown,
+      nonempty: S.NonEmptyString,
+      shortText: S.String.check(S.isMinLength(1), S.isMaxLength(1)),
+      int: S.Int,
+      ordinal: S.Int.check(S.isGreaterThanOrEqualTo(0)),
+      percentage: S.Int.check(S.isGreaterThanOrEqualTo(0), S.isLessThanOrEqualTo(100))
+    }
     assert(Object.hasOwn(primitives, spec), 'Unknown primitive ' + spec)
     return primitives[spec]
   }
@@ -59,6 +66,20 @@ const boundaries = [
   [], [null], {}, { z: 1, a: [true, { b: 0, a: '' }] }
 ]
 for (const name of Object.keys(schemas)) add(name, ...boundaries)
+// agent/chain/src/CallKey.ts (Ordinal) and agent/harness/src/Cell.ts (Handle)
+for (const name of ['int', 'Ordinal', 'percentage']) {
+  for (const text of ['-0', '1e2', '1.0000000000000002', '-9007199254740992', '9007199254740992']) raw(name, text)
+  for (let i = -3; i <= 103; i++) add(name, i, i + 0.5)
+}
+for (const text of [' ', '\t', '\0', '\uffff', '\u{10000}', '🚀', '👩‍💻', 'a🚀', 'e\u0301']) {
+  add('shortText', text)
+  add('nonempty', text)
+  add('Handle', { checkpoint: text, extra: false })
+}
+add('Handle', { checkpoint: '' }, { checkpoint: null }, { checkpoint: 5 })
+for (const n of [-1, 0, 1, 1.5, 100, 101, Number.MAX_SAFE_INTEGER, null, '0']) {
+  add('progress', [{ position: 0 }, { position: n }], [{ position: 1, done: n }])
+}
 for (const name of ['number', 'zeroLiteral', 'nullableNumber', 'unknown']) {
   for (const source of ['-0', '0.0', '1e-38', '  7.5E+1\n', '3.141592653589793']) raw(name, source)
 }

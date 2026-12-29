@@ -85,6 +85,10 @@ during the first build, check access to the GitHub archive URLs in the
 | Effect 4.1.1 | Zig declaration |
 |---|---|
 | String, Number, Boolean, Null, Unknown | `.string`, `.number`, `.boolean`, `.nil`, `.unknown` |
+| NonEmptyString | `.non_empty_string` |
+| String.check(isMinLength(1), isMaxLength(8)) | `.{ .string_length = .{ .min = 1, .max = 8 } }` |
+| Int | `.int` |
+| Int.check(isGreaterThanOrEqualTo(0)) | `.{ .bounded_int = .{ .min = 0 } }` |
 | Literal of a JSON scalar | `.{ .literal = .{ .boolean = false } }` |
 | Literals of strings | `.{ .literals = &.{ "open", "done" } }` |
 | Array of strings | `.{ .array = &.string }` |
@@ -93,6 +97,14 @@ during the first build, check access to the GitHub archive URLs in the
 | Struct with fields | `.{ .structure = &fields }` |
 | optional | Set `.presence = .optional` on the field |
 | optionalKey | Set `.presence = .optional_key` on the field |
+
+String lengths count UTF-16 units, as in Effect. For example, `"🚀"` takes
+two units and `"é"` takes one. NonEmptyString accepts a single space.
+Integer checks accept whole numbers from −9,007,199,254,740,991 through
+9,007,199,254,740,991. Supply either or both inclusive bounds to narrow
+that range. For example, `.{ .bounded_int = .{ .min = 0, .max = 100 } }`
+allows whole percentages. `Decoder.init` returns `error.InvalidBounds`
+when a minimum exceeds its maximum or an integer bound is unsafe.
 
 Supply a nonempty list of fields with unique keys in JavaScript enumeration
 order. Structs drop undeclared keys. A required field must be present even
@@ -163,7 +175,7 @@ zig build parity
 ```
 
 The suite compares projected values, object key order and first error
-paths for [27 schemas](tests/schemas.json), including six shapes drawn
+paths for [34 schemas](tests/schemas.json), including eight shapes drawn
 from Smithers. It rejects missing or extra responses.
 
 This first candidate has no prior supported release or persistent data.

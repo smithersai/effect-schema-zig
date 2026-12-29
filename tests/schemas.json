@@ -1,6 +1,18 @@
 {
   "string": "string",
   "number": "number",
+  "int": "int",
+  "nonempty": "nonempty",
+  "shortText": "shortText",
+  "percentage": "percentage",
+  "Ordinal": "ordinal",
+  "Handle": { "struct": [
+    { "key": "checkpoint", "schema": "nonempty" }
+  ] },
+  "progress": { "array": { "struct": [
+    { "key": "position", "schema": "ordinal" },
+    { "key": "done", "schema": "percentage", "optional": true }
+  ] } },
   "boolean": "boolean",
   "null": "null",
   "unknown": "unknown",

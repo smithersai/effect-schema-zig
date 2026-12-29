@@ -9,8 +9,8 @@
             .hash = "effect-0.1.0-LB4iIYGDAABRLd1rqndVpK2L6XgihQuiT9oytuJ29JPO",
         },
         .zod = .{
-            .url = "https://github.com/smithersai/zod-zig/archive/d54e6ba8a2612833d83f7d95fbea883983019da3.tar.gz",
-            .hash = "zod-0.1.0-QjNjKUGBAAAqvryhX4a3QsxAA84oLWkIcVLDwxWJae-g",
+            .url = "https://github.com/smithersai/zod-zig/archive/8fae6cffab13ed8ab6cfdc181736c451752973a1.tar.gz",
+            .hash = "zod-0.1.0-QjNjKaSIAADYxexEz0AzqatPJZS6Wh93JgAJ0MK_L2t5",
         },
     },
     .paths = .{ "build.zig", "build.zig.zon", "src", "examples", "README.md", "LICENSE" },

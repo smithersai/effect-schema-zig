@@ -219,3 +219,42 @@ fn allocateTagged(allocator: std.mem.Allocator) !void {
 test "candidate selection releases scratch storage on allocation failure" {
     try t.checkAllAllocationFailures(a, allocateTagged, .{});
 }
+
+test "integers respect safe endpoints, inclusive ranges and fractional input" {
+    try success(&.int, "-9007199254740991", "-9007199254740991");
+    try success(&.int, "9007199254740991", "9007199254740991");
+    const percent: s.Schema = .{ .bounded_int = .{ .min = 0, .max = 100 } };
+    try success(&percent, "0", "0");
+    try success(&percent, "100", "100");
+    var decoder = try s.Decoder.init(a, &percent);
+    defer decoder.deinit();
+    for ([_][]const u8{ "-1", "101", "0.5", "\"0\"", "null" }) |input| {
+        var result = try decoder.decodeJson(a, input, .{});
+        defer result.deinit();
+        try t.expectEqual(0, result.outcome.failure.len);
+    }
+}
+
+test "checkpoint strings preserve whitespace and count UTF-16 units" {
+    try success(&.non_empty_string, "\" \"", "\" \"");
+    const two: s.Schema = .{ .string_length = .{ .min = 2, .max = 2 } };
+    try success(&two, "\"🚀\"", "\"🚀\"");
+    try success(&two, "\"e\\u0301\"", "\"é\"");
+    const handle: s.Schema = .{ .structure = &.{.{ .key = "checkpoint", .schema = &two }} };
+    var decoder = try s.Decoder.init(a, &.{ .array = &handle });
+    defer decoder.deinit();
+    for ([_][]const u8{ "é", "🚀a", "" }) |text| {
+        const input = try std.fmt.allocPrint(a, "[{{\"checkpoint\":\"ab\"}},{{\"checkpoint\":\"{s}\"}}]", .{text});
+        defer a.free(input);
+        var result = try decoder.decodeJson(a, input, .{});
+        defer result.deinit();
+        try t.expectEqualDeep(@as([]const s.Segment, &.{ .{ .index = 1 }, .{ .key = "checkpoint" } }), result.outcome.failure);
+    }
+}
+
+test "inverted and unsafe bounds fail during compilation" {
+    try t.expectError(error.InvalidBounds, s.Decoder.init(a, &.{ .string_length = .{ .min = 2, .max = 1 } }));
+    try t.expectError(error.InvalidBounds, s.Decoder.init(a, &.{ .bounded_int = .{ .min = 2, .max = 1 } }));
+    try t.expectError(error.InvalidBounds, s.Decoder.init(a, &.{ .bounded_int = .{ .min = -9007199254740992 } }));
+    try t.expectError(error.InvalidBounds, s.Decoder.init(a, &.{ .bounded_int = .{ .max = 9007199254740992 } }));
+}

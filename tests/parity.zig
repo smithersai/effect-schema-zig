@@ -12,6 +12,11 @@ const Batch = struct {
 const primitives = std.StaticStringMap(s.Schema).initComptime(.{
     .{ "string", .string },
     .{ "number", .number },
+    .{ "int", .int },
+    .{ "nonempty", .non_empty_string },
+    .{ "shortText", s.Schema{ .string_length = .{ .min = 1, .max = 1 } } },
+    .{ "ordinal", s.Schema{ .bounded_int = .{ .min = 0 } } },
+    .{ "percentage", s.Schema{ .bounded_int = .{ .min = 0, .max = 100 } } },
     .{ "boolean", .boolean },
     .{ "null", .nil },
     .{ "unknown", .unknown },

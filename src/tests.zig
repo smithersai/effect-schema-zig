@@ -375,3 +375,33 @@ test "one service plan decodes multiple requests and preserves the issue from a 
     try t.expectEqual(1, path.len);
     try t.expectEqual(1, path[0].index);
 }
+
+test "scoped decoding reports each outcome without taking ownership of the arena" {
+    const fx = s.effect;
+    const Observer = struct {
+        count: u8 = 0,
+        last: ?fx.ScopeExit = null,
+
+        fn note(self: *@This(), tag: fx.ScopeExit) void {
+            self.count += 1;
+            self.last = tag;
+        }
+    };
+    var observer: Observer = .{};
+    var decoder = try s.Decoder.init(a, &.string);
+    defer decoder.deinit();
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    var input: s.Request = .{ .decoder = &decoder, .source = "\"ok\"", .arena = &arena };
+    const notify = fx.addFinalizer(s.Failure, &observer, Observer.note);
+    const plan = fx.scoped(1, notify.andThen(input.decodeUnknownEffect()));
+    const first = plan.run();
+    try t.expectEqual(fx.ScopeExit.success, observer.last.?);
+    try t.expectEqualStrings("ok", first.success.string);
+
+    input.source = "42";
+    try t.expect(plan.run().failure == .issue);
+    try t.expectEqual(fx.ScopeExit.failure, observer.last.?);
+    try t.expectEqual(2, observer.count);
+    try t.expectEqualStrings("ok", first.success.string);
+}

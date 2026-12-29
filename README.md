@@ -239,6 +239,56 @@ ends. An absent required service produces a defect. A supplied request
 with invalid data takes the typed failure path. Use the direct adapter
 above when the request is already available at construction time.
 
+## Share the Effect runtime
+
+An application using only this module can take its Effect types from
+`s.effect`. For example, the following check belongs in the sibling
+application's `src/main.zig` at file scope.
+
+```zig
+comptime {
+    if (!@hasDecl(s.effect, "scoped")) @compileError("Update the Effect pin");
+}
+```
+
+For a separate direct import, copy the entire `.effect` dependency
+from [build.zig.zon](build.zig.zon) into the application's manifest.
+In the same place as the other executable imports, add these lines.
+
+```zig
+const fx = b.dependency("effect", .{ .target = target, .optimize = optimize });
+exe.root_module.addImport("effect", fx.module("effect"));
+```
+
+Add this second check to `src/main.zig` and run `zig build run`.
+Expect the same output as before.
+
+```zig
+comptime {
+    if (@import("effect") != s.effect) @compileError("Different Effect modules");
+}
+```
+
+Zig types from different package revisions are distinct even if the
+compiler prints identical names. This candidate uses
+[effect-zig 4630856](https://github.com/smithersai/effect-zig/commit/4630856e0dfc0ff25b2031f256d5fd6bbe782086).
+Match the archive, package hash, target and optimization mode across
+all imports. Using an independent checkout through `.path` can create
+a second module. Keep the package manager's hash check enabled.
+
+### Upgrade and rollback
+
+From the [previous candidate](https://github.com/smithersai/effect-schema-zig/commit/b6844c0f2bfa5019b2d46fc563da08adc8b7bf12),
+save the original dependency entries and the sibling application's
+source and output. Update the library, run the unchanged application
+and compare its output, then try the two runtime checks above.
+The issue path stays `names[1]`. A request's arena still belongs to
+the caller, including after a synchronous scope closes.
+
+There is no stored state to migrate. To roll back, restore the previous
+library and consumer files together and rerun the starter. Remove the
+scratch clone and application when finished.
+
 ## Compatibility and limits
 
 - Compare JSON with Unicode scalar strings and finite numeric values
@@ -271,11 +321,5 @@ from Smithers. Each input runs twice in Zig, once directly and once
 through a request service. The suite compares both with Effect, checks
 its synchronous and service-based decoders agree and rejects missing
 or extra responses.
-
-This first candidate has no prior supported release or persistent data.
-Record the current revision with `git rev-parse HEAD`. Before switching
-pins, test a separate clone with both examples and your own stored JSON.
-Restore the earlier path or pin and rebuild to roll back. Remove the
-trial application and clone when finished.
 
 [Changelog](CHANGELOG.md) · [MIT license](LICENSE)

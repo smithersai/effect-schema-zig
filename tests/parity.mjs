@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { Context, Effect } from 'effect'
 import * as S from 'effect/Schema'
 import { makeFormatterStandardSchemaV1 } from 'effect/SchemaIssue'
 
@@ -54,6 +55,14 @@ function oracle(decode, source) {
   const [first] = format(result.failure.issue).issues
   assert(Array.isArray(first.path))
   return { ok: false, path: first.path }
+}
+
+// Supply each input at run time, reusing the same plan for a whole schema.
+const Input = Context.Service('effect-schema-zig/parity/Input')
+function throughService(schema) {
+  const read = Effect.flatMap(Effect.service(Input), S.decodeUnknownEffect(schema))
+  const attempt = Effect.result(read)
+  return input => Effect.runSync(Effect.provideService(attempt, Input, input))
 }
 
 const cases = []
@@ -211,12 +220,15 @@ for (const tag of [undefined, 'start', 'stop', 'other', null]) {
 // decoding the fields. The key-only case checks the deeper diagnostics.
 const expected = new Array(cases.length)
 for (const [name, schema] of Object.entries(schemas)) {
-  const decode = S.decodeUnknownResult(compile(schema, S.optional))
+  const compiled = compile(schema, S.optional)
+  const decode = S.decodeUnknownResult(compiled)
+  const lazy = throughService(compiled)
   const strict = S.decodeUnknownResult(compile(schema, S.optionalKey))
   const outcomes = new Set()
   for (const [i, row] of cases.entries()) {
     if (row.name !== name) continue
     const value = oracle(decode, row.source)
+    assert.equal(JSON.stringify(oracle(lazy, row.source)), JSON.stringify(value), JSON.stringify(row))
     const asKey = oracle(strict, row.source)
     if (name === 'optionalTagged') assert.equal(value.ok, asKey.ok)
     else assert.equal(JSON.stringify(value), JSON.stringify(asKey), JSON.stringify(row))
@@ -230,18 +242,20 @@ const dir = mkdtempSync(join(resolve(tmpdir()), 'effect-schema-'))
 try {
   const file = join(dir, 'requests.json')
   writeFileSync(file, JSON.stringify({ schemas, cases }), { mode: 0o600 })
-  const output = execFileSync(program, [file], { encoding: 'utf8', timeout: 60_000, maxBuffer: 16 << 20 })
-  const lines = output.replace(/\r?\n$/, '').split(/\r?\n/)
-  assert.equal(lines.length, cases.length, 'Response count')
-  for (const [index, line] of lines.entries()) {
-    // JSON.stringify serializes signed zero as 0. Compare at that boundary.
-    const actual = JSON.parse(line, (_, value) => value === 0 ? 0 : value)
-    const want = expected[index]
-    const label = '#' + index + ' ' + JSON.stringify(cases[index])
-    // Compare the JSON value, including key order within every decoded object.
-    // The order of ok and data/path on the response envelope is immaterial.
-    assert.deepEqual(actual, JSON.parse(JSON.stringify(want)), label)
-    if (want.ok) assert.equal(JSON.stringify(actual.data), JSON.stringify(want.data), label + ' key order')
+  for (const mode of [[], ['--via-service']]) {
+    const output = execFileSync(program, [file, ...mode], { encoding: 'utf8', timeout: 60_000, maxBuffer: 16 << 20 })
+    const lines = output.replace(/\r?\n$/, '').split(/\r?\n/)
+    assert.equal(lines.length, cases.length, 'Response count')
+    for (const [index, line] of lines.entries()) {
+      // JSON.stringify serializes signed zero as 0. Compare at that boundary.
+      const actual = JSON.parse(line, (_, value) => value === 0 ? 0 : value)
+      const want = expected[index]
+      const label = (mode[0] ?? 'direct') + ' #' + index + ' ' + JSON.stringify(cases[index])
+      // Compare the JSON value, including key order within every decoded object.
+      // The order of ok and data/path on the response envelope is immaterial.
+      assert.deepEqual(actual, JSON.parse(JSON.stringify(want)), label)
+      if (want.ok) assert.equal(JSON.stringify(actual.data), JSON.stringify(want.data), label + ' key order')
+    }
   }
 } finally {
   rmSync(dir, { recursive: true, force: true })
@@ -249,4 +263,4 @@ try {
 
 const passed = expected.filter(row => row.ok).length
 console.log('Matched', cases.length, 'cases across', Object.keys(schemas).length,
-  'schemas against Effect 4.1.1 (' + passed + ' accepted, ' + (cases.length - passed) + ' rejected)')
+  'schemas directly and through a service against Effect 4.1.1 (' + passed + ' accepted, ' + (cases.length - passed) + ' rejected)')

@@ -183,6 +183,62 @@ arena, including input parsing and intermediate data. Reset or destroy
 the arena when all consumers have finished. To release each result
 independently, use `decodeJson`.
 
+## Reuse a plan with different requests
+
+A queue worker can select a different borrowed request for each job.
+The `s.effect` export provides the same Effect types that the lazy
+adapter uses. The example requires only the `effect_schema` import
+from the application above.
+
+Replace the application's `src/main.zig` with this code and run
+`zig build run`.
+
+```zig
+const std = @import("std");
+const s = @import("effect_schema");
+
+const Input = struct {
+    pub const Service = *const s.Request;
+};
+
+fn decode(_: void, input: *const s.Request) s.effect.Effect(std.json.Value, s.Failure) {
+    return input.decodeUnknownEffect();
+}
+
+pub fn main(init: std.process.Init) !void {
+    var decoder = try s.Decoder.init(init.gpa, &.int);
+    defer decoder.deinit();
+    const read = s.effect.service(Input, s.Failure).flatMap({}, decode);
+    for ([_][]const u8{ "10", "false", "42" }) |source| {
+        var arena = std.heap.ArenaAllocator.init(init.gpa);
+        defer arena.deinit();
+        const input: s.Request = .{ .decoder = &decoder, .source = source, .arena = &arena };
+        switch (read.provideService(Input, &input).run()) {
+            .success => |data| std.debug.print("accepted {d}\n", .{data.integer}),
+            .failure => |reason| switch (reason) {
+                .issue => std.debug.print("rejected\n", .{}),
+                .decode => |err| return err,
+            },
+            .defect, .interrupted => return error.UnexpectedExit,
+        }
+    }
+}
+```
+
+Expect these lines on standard error.
+
+```text
+accepted 10
+rejected
+accepted 42
+```
+
+The service supplies an entire request to an ordinary plan. Each input
+has its own arena. Consume values and issue paths before that iteration
+ends. An absent required service produces a defect. A supplied request
+with invalid data takes the typed failure path. Use the direct adapter
+above when the request is already available at construction time.
+
 ## Compatibility and limits
 
 - Compare JSON with Unicode scalar strings and finite numeric values
@@ -190,8 +246,9 @@ independently, use `decodeJson`.
   serialization. Unknown values keep the input's object order in Zig.
   Compare these as JavaScript values after JSON parsing. Supply plain data without prototype-dependent keys.
 - The first issue path is the comparison boundary. Full messages,
-  collecting all issues, object identity, transforms, arbitrary unions,
-  services and encoding are outside this interface.
+  collecting all issues, object identity, arbitrary unions,
+  schema transforms, services inside schemas and encoding are outside
+  this interface.
 - Compilation limits depth to 128 and counts up to 100,000 schema nodes
   and literal choices. A recursive definition exceeds the depth limit.
   Decoding defaults to depth 128 and 100,000 schema visits. These budgets
@@ -210,7 +267,10 @@ zig build parity
 
 The suite compares projected values, object key order and first error
 paths for [36 schemas](tests/schemas.json), including nine shapes drawn
-from Smithers. It rejects missing or extra responses.
+from Smithers. Each input runs twice in Zig, once directly and once
+through a request service. The suite compares both with Effect, checks
+its synchronous and service-based decoders agree and rejects missing
+or extra responses.
 
 This first candidate has no prior supported release or persistent data.
 Record the current revision with `git rev-parse HEAD`. Before switching

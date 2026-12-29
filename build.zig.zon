@@ -5,8 +5,8 @@
     .fingerprint = 0xc54d2eccd9357c02,
     .dependencies = .{
         .effect = .{
-            .url = "https://github.com/smithersai/effect-zig/archive/5bd2949e0fd5fbd48a9d589f2e44b629b6fbead4.tar.gz",
-            .hash = "effect-0.1.0-LB4iIYGDAABRLd1rqndVpK2L6XgihQuiT9oytuJ29JPO",
+            .url = "https://github.com/smithersai/effect-zig/archive/29ae8fde57137876a83a2e6baff50e77c7e08024.tar.gz",
+            .hash = "effect-0.1.0-LB4iIX35AAC0tkp1_upJXKnyMSfmpibaQa_JH5IN1RAO",
         },
         .zod = .{
             .url = "https://github.com/smithersai/zod-zig/archive/f02e34453604771166df63fdfdaa262e02936ef4.tar.gz",

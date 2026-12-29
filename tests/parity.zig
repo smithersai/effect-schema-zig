@@ -111,10 +111,27 @@ const Path = struct {
     }
 };
 
+const Input = struct {
+    pub const Service = *const s.Request;
+};
+
+fn decode(_: void, request: *const s.Request) s.effect.Effect(Json, s.Failure) {
+    return request.decodeUnknownEffect();
+}
+
+fn respond(w: *std.Io.Writer, outcome: s.Outcome) !void {
+    switch (outcome) {
+        .success => |data| try std.json.Stringify.value(.{ .ok = true, .data = data }, .{}, w),
+        .failure => |path| try std.json.Stringify.value(.{ .ok = false, .path = Path{ .segments = path } }, .{}, w),
+    }
+    try w.writeByte('\n');
+}
+
 pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
     const args = try init.minimal.args.toSlice(arena);
-    if (args.len != 2 or !std.Io.Dir.path.isAbsolute(args[1])) return error.ExpectedRequestPath;
+    const via_service = args.len == 3 and std.mem.eql(u8, args[2], "--via-service");
+    if ((args.len != 2 and !via_service) or !std.Io.Dir.path.isAbsolute(args[1])) return error.ExpectedRequestPath;
     const bytes = try std.Io.Dir.cwd().readFileAlloc(init.io, args[1], arena, .limited(32 << 20));
     const batch = try std.json.parseFromSliceLeaky(Batch, arena, bytes, .{});
     if (batch.schemas != .object) return error.InvalidManifest;
@@ -134,16 +151,28 @@ pub fn main(init: std.process.Init) !void {
     var buffer: [8192]u8 = undefined;
     var output = std.Io.File.stdout().writer(init.io, &buffer);
     const w = &output.interface;
+    const plan = s.effect.service(Input, s.Failure).flatMap({}, decode);
     for (batch.cases) |row| {
         if (row.name != .string or row.source != .string) return error.InvalidCase;
         const index = schemas.getIndex(row.name.string) orelse return error.UnknownSchemaName;
-        var result = try decoders[index].decodeJson(init.gpa, row.source.string, .{});
-        defer result.deinit();
-        switch (result.outcome) {
-            .success => |data| try std.json.Stringify.value(.{ .ok = true, .data = data }, .{}, w),
-            .failure => |path| try std.json.Stringify.value(.{ .ok = false, .path = Path{ .segments = path } }, .{}, w),
+        if (via_service) {
+            var scratch = std.heap.ArenaAllocator.init(init.gpa);
+            defer scratch.deinit();
+            const input: s.Request = .{ .decoder = &decoders[index], .arena = &scratch, .source = row.source.string };
+            const exit = plan.provideService(Input, &input).run();
+            try respond(w, switch (exit) {
+                .success => |data| .{ .success = data },
+                .failure => |failure| switch (failure) {
+                    .issue => |path| .{ .failure = path },
+                    .decode => |err| return err,
+                },
+                .defect, .interrupted => return error.UnexpectedExit,
+            });
+        } else {
+            var result = try decoders[index].decodeJson(init.gpa, row.source.string, .{});
+            defer result.deinit();
+            try respond(w, result.outcome);
         }
-        try w.writeByte('\n');
     }
     try w.flush();
 }

@@ -1,7 +1,8 @@
 //! Decode the JSON subset of Effect Schema. The schema and each direct
 //! result own independent storage. The lazy adapter uses a caller's arena.
 const std = @import("std");
-const effect = @import("effect");
+/// Use the same Effect types as Request.decodeUnknownEffect when composing plans.
+pub const effect = @import("effect");
 const z = @import("zod");
 const Allocator = std.mem.Allocator;
 const Arena = std.heap.ArenaAllocator;

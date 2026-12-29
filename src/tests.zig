@@ -344,3 +344,34 @@ test "tagged union compilation checks the schema budget before reading members" 
     defer a.free(members);
     try t.expectError(error.SchemaLimit, s.Decoder.init(a, &.{ .tagged_union = .{ .members = members } }));
 }
+
+test "one service plan decodes multiple requests and preserves the issue from a different arena" {
+    const Input = struct {
+        pub const Service = *const s.Request;
+
+        fn read(_: void, request: *const s.Request) s.effect.Effect(std.json.Value, s.Failure) {
+            return request.decodeUnknownEffect();
+        }
+    };
+    var numbers = try s.Decoder.init(a, &.{ .array = &.int });
+    defer numbers.deinit();
+    var flag = try s.Decoder.init(a, &.boolean);
+    defer flag.deinit();
+    var first = std.heap.ArenaAllocator.init(a);
+    defer first.deinit();
+    const bad: s.Request = .{ .arena = &first, .decoder = &numbers, .source = "[1,false]" };
+    const plan = s.effect.service(Input, s.Failure).flatMap({}, Input.read);
+    const path = plan.provideService(Input, &bad).run().failure.issue;
+    {
+        var second = std.heap.ArenaAllocator.init(a);
+        defer second.deinit();
+        var other: s.Request = .{ .arena = &second, .decoder = &flag, .source = "true" };
+        const bound = plan.provideService(Input, &other);
+        try t.expect(bound.run().success.bool);
+        other.source = "{";
+        try t.expectEqual(error.InvalidJson, bound.run().failure.decode);
+    }
+    try t.expect(plan.run() == .defect);
+    try t.expectEqual(1, path.len);
+    try t.expectEqual(1, path[0].index);
+}

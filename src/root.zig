@@ -43,6 +43,8 @@ pub const Schema = union(enum) {
     record: *const Schema,
     nullable: *const Schema,
     structure: []const Field,
+    /// Members are structs with distinct, required string literals at key.
+    tagged_union: struct { key: Text = "_tag", members: []const Schema },
 };
 
 pub const CompileError = error{
@@ -53,6 +55,7 @@ pub const CompileError = error{
     InvalidUtf8,
     InvalidNumber,
     InvalidBounds,
+    InvalidTaggedUnion,
     SchemaLimit,
 };
 
@@ -120,7 +123,13 @@ pub const Decoder = struct {
         };
         var node = self.root;
         for (path, 0..) |part, i| {
-            while (node.* == .nullable) node = node.nullable;
+            // An unrecognized tag fails at the union itself in Effect.
+            // A selected member keeps its own nested diagnostic path.
+            while (true) switch (node.*) {
+                .nullable => |inner| node = inner,
+                .discriminated => |group| node = group.select(input) orelse return path[0..i],
+                else => break,
+            };
             if (self.tagged.contains(node) and !selected(node.object.fields, input)) return path[0..i];
 
             // A missing field or an invalid array item is the last
@@ -262,6 +271,25 @@ const Compiler = struct {
             .array => |item| .{ .array = .{ .item = try self.compile(item, depth + 1) } },
             .record => |item| .{ .record = try self.compile(item, depth + 1) },
             .nullable => |item| .{ .nullable = try self.compile(item, depth + 1) },
+            .tagged_union => |group| blk: {
+                if (group.members.len < 2) return error.InvalidTaggedUnion;
+                if (group.members.len > self.remaining) return error.SchemaLimit;
+                const key = try self.copy(group.key);
+                const members = try self.a.alloc(*const z.Schema, group.members.len);
+                var tags: std.StringHashMapUnmanaged(void) = .empty;
+                for (group.members, members) |*member, *dest| {
+                    if (member.* != .structure) return error.InvalidTaggedUnion;
+                    dest.* = try self.compile(member, depth + 1);
+                    const label = z.Discriminated.tag(key, dest.*) orelse return error.InvalidTaggedUnion;
+                    if ((try tags.getOrPut(self.a, label)).found_existing) return error.InvalidTaggedUnion;
+                    // Extra required literals change Effect candidate selection.
+                    for (dest.*.object.fields) |field| {
+                        if (isTag(field) and !std.mem.eql(u8, field.name, key)) return error.InvalidTaggedUnion;
+                    }
+                }
+                try self.tagged.put(self.a, node, {});
+                break :blk .{ .discriminated = .{ .key = key, .members = members } };
+            },
             .structure => |fields| blk: {
                 if (fields.len == 0) return error.EmptyStruct;
                 if (fields.len > self.remaining) return error.SchemaLimit;

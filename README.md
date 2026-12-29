@@ -95,6 +95,7 @@ during the first build, check access to the GitHub archive URLs in the
 | Record with string keys and numeric values | `.{ .record = &.number }` |
 | NullOr of a number | `.{ .nullable = &.number }` |
 | Struct with fields | `.{ .structure = &fields }` |
+| Union of tagged structs | `.{ .tagged_union = .{ .members = &.{ opened, closed } } }` |
 | optional | Set `.presence = .optional` on the field |
 | optionalKey | Set `.presence = .optional_key` on the field |
 
@@ -129,6 +130,39 @@ results. Malformed input returns `error.InvalidJson`. Allocation failure
 and the parser's depth and visit limits use separate errors. For schemas
 with tagged unions, a nested rejection reparses the input in a temporary
 arena to locate the union boundary. Successes need one parse.
+
+## Choose a record by tag
+
+Use a tagged union for records such as Smithers' [Outcome](tests/schemas.json).
+Here an open event needs a name and a close event needs an integer code.
+Place these declarations after the imports in the array example.
+
+```zig
+const opened: s.Schema = .{ .structure = &.{
+    .{ .key = "_tag", .schema = &.{ .literal = .{ .string = "open" } } },
+    .{ .key = "name", .schema = &.non_empty_string },
+} };
+const closed: s.Schema = .{ .structure = &.{
+    .{ .key = "_tag", .schema = &.{ .literal = .{ .string = "close" } } },
+    .{ .key = "code", .schema = &.int },
+} };
+const event: s.Schema = .{ .tagged_union = .{ .members = &.{ opened, closed } } };
+```
+
+Change `.array = &.string` to `.array = &event` and use this input.
+
+```json
+{"names":[{"_tag":"open","name":"ok"},{"_tag":"missing"}]}
+```
+
+The unknown tag fails at `names[1]`. A missing tag fails there too.
+For `{"_tag":"close","code":false}` as the second element, the decoder
+selects the close schema and reports `names[1].code`.
+
+Supply at least two structs. Each needs a distinct required string literal
+at `_tag`. To use a different field, set `.key` in `.tagged_union` and
+use that field in every member. Duplicate, missing or optional tags and
+additional required literal fields cause `error.InvalidTaggedUnion`.
 
 ## Run lazily
 
@@ -175,7 +209,7 @@ zig build parity
 ```
 
 The suite compares projected values, object key order and first error
-paths for [34 schemas](tests/schemas.json), including eight shapes drawn
+paths for [36 schemas](tests/schemas.json), including nine shapes drawn
 from Smithers. It rejects missing or extra responses.
 
 This first candidate has no prior supported release or persistent data.

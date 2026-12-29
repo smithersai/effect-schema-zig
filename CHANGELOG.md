@@ -2,6 +2,7 @@
 
 ## 0.1.0 candidate
 
+- Decode unions of tagged structs and report the first failing path inside a selected member.
 - Support safe integers, inclusive bounds, nonempty strings and UTF-16 length checks.
 - Compile nonempty structs, records, arrays, nullable values and scalar fields.
 - Return owned JSON or the first issue path.

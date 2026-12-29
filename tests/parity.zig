@@ -20,6 +20,7 @@ const primitives = std.StaticStringMap(s.Schema).initComptime(.{
     .{ "boolean", .boolean },
     .{ "null", .nil },
     .{ "unknown", .unknown },
+    .{ "json", .unknown },
 });
 
 const FixtureError = error{
@@ -55,6 +56,11 @@ fn descriptor(arena: std.mem.Allocator, spec: Json) FixtureError!*const s.Schema
             dest.* = item.string;
         }
         schema.* = .{ .literals = strings };
+    } else if (spec.object.get("taggedUnion")) |list| {
+        if (list != .array) return error.InvalidSchema;
+        const members = try arena.alloc(s.Schema, list.array.items.len);
+        for (members, list.array.items) |*dest, item| dest.* = (try descriptor(arena, item)).*;
+        schema.* = .{ .tagged_union = .{ .members = members } };
     } else if (spec.object.get("array")) |child| {
         schema.* = .{ .array = try descriptor(arena, child) };
     } else if (spec.object.get("record")) |child| {

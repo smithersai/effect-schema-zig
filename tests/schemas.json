@@ -1,5 +1,37 @@
 {
   "string": "string",
+  "Outcome": { "taggedUnion": [
+    { "struct": [
+      { "key": "_tag", "schema": { "literal": "Done" } },
+      { "key": "value", "schema": "json" }
+    ] },
+    { "struct": [
+      { "key": "_tag", "schema": { "literal": "To" } },
+      { "key": "script", "schema": { "struct": [
+        { "key": "text", "schema": "string" },
+        { "key": "digest", "schema": "string" }
+      ] } }
+    ] },
+    { "struct": [
+      { "key": "_tag", "schema": { "literal": "Park" } },
+      { "key": "reason", "schema": { "struct": [
+        { "key": "code", "schema": { "literals": ["approval", "event", "timer", "quota", "plugin"] } },
+        { "key": "message", "schema": "string" }
+      ] } }
+    ] }
+  ] },
+  "trail": { "struct": [
+    { "key": "entries", "schema": { "array": { "taggedUnion": [
+      { "struct": [
+        { "key": "_tag", "schema": { "literal": "start" } },
+        { "key": "name", "schema": "nonempty" }
+      ] },
+      { "struct": [
+        { "key": "_tag", "schema": { "literal": "stop" } },
+        { "key": "index", "schema": "ordinal" }
+      ] }
+    ] } } }
+  ] },
   "number": "number",
   "int": "int",
   "nonempty": "nonempty",

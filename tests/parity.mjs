@@ -14,6 +14,7 @@ function compile(spec, optional) {
   if (typeof spec === 'string') {
     const primitives = {
       string: S.String, number: S.Number, boolean: S.Boolean, null: S.Null, unknown: S.Unknown,
+      json: S.Json,
       nonempty: S.NonEmptyString,
       shortText: S.String.check(S.isMinLength(1), S.isMaxLength(1)),
       int: S.Int,
@@ -26,6 +27,14 @@ function compile(spec, optional) {
   assert.equal(Object.keys(spec).length, 1)
   if ('literal' in spec) return S.Literal(spec.literal)
   if ('literals' in spec) return S.Literals(spec.literals)
+  if ('taggedUnion' in spec) {
+    return S.Union(spec.taggedUnion.map(member => {
+      const [tag, ...rest] = member.struct
+      assert.equal(tag.key, '_tag')
+      const fields = Object.fromEntries(rest.map(({ key, schema }) => [key, compile(schema, optional)]))
+      return S.TaggedStruct(tag.schema.literal, fields)
+    }))
+  }
   if ('nullable' in spec) return S.NullOr(compile(spec.nullable, optional))
   if ('array' in spec) return S.Array(compile(spec.array, optional))
   if ('record' in spec) return S.Record(S.String, compile(spec.record, optional))
@@ -177,6 +186,26 @@ exercise('NodeScheduled', { kind: 'sample', nodeId: 'n' })
 exercise('NodeSettled', { childExecutionId: 'child', stepKeyDigests: ['a', 'b'], outcome: 'ok', nodeId: 'n' })
 add('NodeSettled', { outcome: 'ok', nodeId: 'n' }, { outcome: 'ok', nodeId: 'n', stepKeyDigests: [] })
 exercise('AttemptRecord', { attempt: 1, stepKeyDigest: 'a' })
+
+// agent/chain/src/Outcome.ts. Script text and digest are ordinary JSON data.
+for (const tag of [undefined, null, false, 0, '', 'Done', 'To', 'Park', 'Other']) {
+  add('Outcome', { _tag: tag })
+  for (const value of boundaries) {
+    add('Outcome', { value, _tag: tag }, { _tag: tag, reason: value }, { script: value, _tag: tag })
+  }
+}
+for (const code of ['approval', 'event', 'timer', 'quota', 'plugin', 'other', null]) {
+  for (const message of ['', 'waiting', false]) add('Outcome', { reason: { message, code, extra: 1 }, _tag: 'Park' })
+}
+for (const text of [null, 'sample', 1]) {
+  for (const digest of ['fixture', 0, undefined]) add('Outcome', { script: { digest, text }, _tag: 'To' })
+}
+const start = { _tag: 'start', name: 'test' }
+for (const tag of [undefined, 'start', 'stop', 'other', null]) {
+  for (const item of boundaries) {
+    add('trail', { entries: [start, { _tag: tag, name: item, index: item }] })
+  }
+}
 
 // Optional tagged structures can reject at the union boundary before
 // decoding the fields. The key-only case checks the deeper diagnostics.

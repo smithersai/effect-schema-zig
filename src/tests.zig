@@ -258,3 +258,89 @@ test "inverted and unsafe bounds fail during compilation" {
     try t.expectError(error.InvalidBounds, s.Decoder.init(a, &.{ .bounded_int = .{ .min = -9007199254740992 } }));
     try t.expectError(error.InvalidBounds, s.Decoder.init(a, &.{ .bounded_int = .{ .max = 9007199254740992 } }));
 }
+
+const opened: s.Schema = .{ .structure = &.{
+    .{ .key = "_tag", .schema = &.{ .literal = .{ .string = "open" } } },
+    .{ .key = "name", .schema = &.non_empty_string },
+} };
+const closed: s.Schema = .{ .structure = &.{
+    .{ .key = "_tag", .schema = &.{ .literal = .{ .string = "close" } } },
+    .{ .key = "code", .schema = &.int },
+} };
+const event: s.Schema = .{ .tagged_union = .{ .members = &.{ opened, closed } } };
+
+test "tagged unions preserve member projection and nested issue paths" {
+    try success(&event,
+        \\{"code":2,"extra":true,"_tag":"close"}
+    ,
+        \\{"_tag":"close","code":2}
+    );
+    const maybe: s.Schema = .{ .nullable = &event };
+    const list: s.Schema = .{ .array = &maybe };
+    const envelope: s.Schema = .{ .structure = &.{.{ .key = "items", .schema = &list, .presence = .optional }} };
+    try success(&envelope, "{}", "{}");
+    var decoder = try s.Decoder.init(a, &envelope);
+    defer decoder.deinit();
+    for ([_][]const u8{ "{}", "{\"_tag\":\"other\"}", "{\"_tag\":2}", "{\"_tag\":\"open\",\"name\":\"\"}" }, 0..) |item, i| {
+        const source = try std.fmt.allocPrint(a, "{{\"items\":[null,{s}]}}", .{item});
+        defer a.free(source);
+        var result = try decoder.decodeJson(a, source, .{});
+        defer result.deinit();
+        const path = result.outcome.failure;
+        try t.expectEqual(@as(usize, if (i == 3) 3 else 2), path.len);
+        try t.expectEqualStrings("items", path[0].key);
+        try t.expectEqual(1, path[1].index);
+        if (i == 3) try t.expectEqualStrings("name", path[2].key);
+    }
+}
+
+test "compilation rejects ambiguous tags, non-objects and additional required literals" {
+    try t.expectError(error.InvalidTaggedUnion, s.Decoder.init(a, &.{ .tagged_union = .{ .members = &.{opened} } }));
+    for ([_]s.Schema{ opened, .number, row, tagged }) |other| {
+        try t.expectError(error.InvalidTaggedUnion, s.Decoder.init(a, &.{ .tagged_union = .{ .members = &.{ opened, other } } }));
+    }
+    const extra: s.Schema = .{ .structure = &.{
+        .{ .key = "_tag", .schema = &.{ .literal = .{ .string = "other" } } },
+        .{ .key = "ok", .schema = &.{ .literal = .{ .boolean = true } } },
+    } };
+    try t.expectError(error.InvalidTaggedUnion, s.Decoder.init(a, &.{ .tagged_union = .{ .members = &.{ opened, extra } } }));
+}
+
+fn allocateUnion(allocator: std.mem.Allocator) !void {
+    var decoder = try s.Decoder.init(allocator, &event);
+    defer decoder.deinit();
+    var result = try decoder.decodeJson(allocator, "{\"_tag\":\"unknown\"}", .{});
+    defer result.deinit();
+    try t.expectEqual(0, result.outcome.failure.len);
+}
+
+test "selecting a union member and rejecting unknown tags releases allocations" {
+    try t.checkAllAllocationFailures(a, allocateUnion, .{});
+}
+
+test "custom discriminators are copied and must be required" {
+    var key = [_]u8{ 't', 'y', 'p', 'e' };
+    const read: s.Schema = .{ .structure = &.{
+        .{ .key = "type", .schema = &.{ .literal = .{ .string = "read" } } },
+        .{ .key = "path", .schema = &.string },
+    } };
+    var field: s.Field = .{ .key = "type", .schema = &.{ .literal = .{ .string = "stop" } } };
+    const stop: s.Schema = .{ .structure = (&field)[0..1] };
+    const schema: s.Schema = .{ .tagged_union = .{ .key = &key, .members = &.{ read, stop } } };
+    var decoder = try s.Decoder.init(a, &schema);
+    defer decoder.deinit();
+    field.presence = .optional_key;
+    try t.expectError(error.InvalidTaggedUnion, s.Decoder.init(a, &schema));
+    key[0] = 0xff;
+    try t.expectError(error.InvalidUtf8, s.Decoder.init(a, &schema));
+    var result = try decoder.decodeJson(a, "{\"type\":\"read\"}", .{});
+    defer result.deinit();
+    try t.expectEqual(1, result.outcome.failure.len);
+    try t.expectEqualStrings("path", result.outcome.failure[0].key);
+}
+
+test "tagged union compilation checks the schema budget before reading members" {
+    const members = try a.alloc(s.Schema, 100000);
+    defer a.free(members);
+    try t.expectError(error.SchemaLimit, s.Decoder.init(a, &.{ .tagged_union = .{ .members = members } }));
+}
